@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini Minecraft</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #87CEEB;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 14px;
+            z-index: 100;
+        }
+        #info {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 12px;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <h2>Mini Minecraft</h2>
+        <p>Bloques: <span id="blockCount">0</span></p>
+        <p>Posición: <span id="position">0, 0, 0</span></p>
+    </div>
+    <div id="info">
+        <p><strong>Controles:</strong></p>
+        <p>W/A/S/D - Movimiento</p>
+        <p>ESPACIO - Saltar</p>
+        <p>CLIC - Romper bloque</p>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Configuración inicial
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 100, 500);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFShadowShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // Iluminación
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        sunLight.position.set(100, 100, 100);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.left = -500;
+        sunLight.shadow.camera.right = 500;
+        sunLight.shadow.camera.top = 500;
+        sunLight.shadow.camera.bottom = -500;
+        scene.add(sunLight);
+
+        // Variables del juego
+        const blocks = [];
+        let blockMaterial = new THREE.MeshPhongMaterial();
+        
+        const blockColors = [
+            0x8B4513, // Marrón (tierra)
+            0x556B2F, // Verde oliva (pasto)
+            0x4169E1, // Azul real (piedra)
+            0xA9A9A9, // Gris oscuro (piedra)
+            0xCD853F  // Perú (arena)
+        ];
+
+        // Generar terreno procedural
+        function generateTerrain() {
+            const gridSize = 20;
+            const height = 5;
+
+            for (let x = -gridSize; x < gridSize; x++) {
+                for (let z = -gridSize; z < gridSize; z++) {
+                    const noiseVal = Math.sin(x * 0.2) * Math.cos(z * 0.2);
+                    const blockHeight = Math.floor(height + noiseVal * 3);
+
+                    for (let y = 0; y < blockHeight; y++) {
+                        const geometry = new THREE.BoxGeometry(1, 1, 1);
+                        const colorIndex = y === blockHeight - 1 ? 1 : 0;
+                        const material = new THREE.MeshPhongMaterial({ color: blockColors[colorIndex] });
+                        const block = new THREE.Mesh(geometry, material);
+                        
+                        block.position.set(x, y, z);
+                        block.castShadow = true;
+                        block.receiveShadow = true;
+                        
+                        scene.add(block);
+                        blocks.push(block);
+                    }
+                }
+            }
+        }
+
+        generateTerrain();
+        camera.position.set(0, 10, 10);
+
+        // Sistema de entrada
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+        window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+        // Variables de física
+        let velocityY = 0;
+        let onGround = false;
+
+        // Raycaster para romper bloques
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        window.addEventListener('click', (event) => {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(blocks);
+
+            if (intersects.length > 0) {
+                const block = intersects[0].object;
+                scene.remove(block);
+                const index = blocks.indexOf(block);
+                if (index > -1) {
+                    blocks.splice(index, 1);
+                }
+            }
+
+            updateUI();
+        });
+
+        // Funciones de colisión
+        function getPlayerBoundingBox() {
+            const box = new THREE.Box3();
+            const playerSize = new THREE.Vector3(0.6, 1.8, 0.6);
+            box.setFromCenterAndSize(camera.position, playerSize);
+            return box;
+        }
+
+        function checkBlockCollision() {
+            const playerBox = getPlayerBoundingBox();
+
+            for (let block of blocks) {
+                const blockBox = new THREE.Box3().setFromObject(block);
+                if (playerBox.intersectsBox(blockBox)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isOnGround() {
+            if (camera.position.y <= 2) return true;
+
+            const checkBox = new THREE.Box3();
+            const playerSize = new THREE.Vector3(0.6, 0.1, 0.6);
+            const checkPos = new THREE.Vector3(
+                camera.position.x,
+                camera.position.y - 0.9,
+                camera.position.z
+            );
+            checkBox.setFromCenterAndSize(checkPos, playerSize);
+
+            for (let block of blocks) {
+                const blockBox = new THREE.Box3().setFromObject(block);
+                if (checkBox.intersectsBox(blockBox)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Animación principal
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const speed = 0.15;
+
+            // Movimiento horizontal
+            const oldX = camera.position.x;
+            const oldZ = camera.position.z;
+
+            if (keys['w']) camera.position.z -= speed;
+            if (keys['s']) camera.position.z += speed;
+            if (keys['a']) camera.position.x -= speed;
+            if (keys['d']) camera.position.x += speed;
+
+            // Verificar colisión horizontal
+            if (checkBlockCollision()) {
+                camera.position.x = oldX;
+                camera.position.z = oldZ;
+            }
+
+            // Gravedad
+            velocityY -= 0.015;
+            camera.position.y += velocityY;
+
+            // Colisión vertical y suelo
+            onGround = isOnGround();
+
+            if (onGround && velocityY < 0) {
+                camera.position.y = 2;
+                velocityY = 0;
+            }
+
+            // Salto
+            if (keys[' '] && onGround) {
+                velocityY = 0.25;
+                onGround = false;
+            }
+
+            // Caída infinita - reset
+            if (camera.position.y < -50) {
+                camera.position.set(0, 10, 10);
+                velocityY = 0;
+            }
+
+            renderer.render(scene, camera);
+            updateUI();
+        }
+
+        // Actualizar UI
+        function updateUI() {
+            document.getElementById('blockCount').textContent = blocks.length;
+            document.getElementById('position').textContent = 
+                `${camera.position.x.toFixed(1)}, ${camera.position.y.toFixed(1)}, ${camera.position.z.toFixed(1)}`;
+        }
+
+        animate();
+
+        // Ajustar al redimensionar
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
